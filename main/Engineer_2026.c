@@ -1,6 +1,98 @@
 #include <stdio.h>
+#include <stdint.h>
+#include "driver/i2c_master.h"
+#include "esp_rom_sys.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
-void app_main(void)
-{
+static i2c_master_dev_handle_t lcd;
 
+#define RS (1 << 0)
+#define EN (1 << 2)
+#define BL (1 << 3)
+
+enum PROGRAM_STATES {MENU, LEDS, SOUND, MIXED};
+int program_state = MENU;
+
+void main_program() {
+    while(1){
+        switch (program_state){
+            case MENU:
+                break;
+            case LEDS:
+                break;
+            case SOUND:
+                break;
+            case MIXED:
+                break;
+        }
+    }
+}
+
+static void pcf_write(uint8_t v) {
+    uint8_t b = v | BL;
+    i2c_master_transmit(lcd, &b, 1, 100);
+}
+
+//Send data with EN on falling edge so the LCD reads the data
+static void pulse_en(uint8_t v) {
+    pcf_write(v | EN);
+    esp_rom_delay_us(1);
+    pcf_write(v & ~EN);
+    esp_rom_delay_us(50);
+}
+
+static void send_byte(uint8_t val, bool data) {
+    uint8_t rs = data ? RS : 0;
+    pulse_en((val & 0xF0) | rs);
+    pulse_en(((val << 4) & 0xF0) | rs);
+}
+
+//Initialize LCD connection and set 4-bit mode
+void init_lcd() {
+    vTaskDelay(pdMS_TO_TICKS(60));
+    pulse_en(0x30);
+    vTaskDelay(pdMS_TO_TICKS(5));
+    pulse_en(0x30);
+    esp_rom_delay_us(150);
+    pulse_en(0x30);
+    esp_rom_delay_us(150);
+    pulse_en(0x20);
+    esp_rom_delay_us(150);
+
+    send_byte(0x28, false);
+    send_byte(0x0C, false);
+    send_byte(0x01, false);
+    vTaskDelay(pdMS_TO_TICKS(2));
+    send_byte(0x06, false);
+}
+
+//Use loop to send all Bytes to lcd
+void lcd_write(char *text) {
+    for (const char *s = text; *s; s++) send_byte((uint8_t)*s, true);
+}
+
+void app_main() {
+    i2c_master_bus_handle_t i2c_bus = NULL;
+    i2c_master_bus_config_t bus_config = {
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .i2c_port = -1, //-1 allow for automatic selection of i2c controller and we use only one in project
+        .sda_io_num = 8,
+        .scl_io_num = 9,
+        .flags.enable_internal_pullup = true,
+    };
+    ESP_ERROR_CHECK(i2c_new_master_bus(&bus_config, &i2c_bus));
+
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = 0x27,
+        .scl_speed_hz = 100000,
+    };
+    ESP_ERROR_CHECK(i2c_master_bus_add_device(i2c_bus, &dev_cfg, &lcd));
+    
+    init_lcd();
+
+    send_byte(0x80 | 0x00, false); //Set cursor position to 00
+    lcd_write("Dziala!");
 }
