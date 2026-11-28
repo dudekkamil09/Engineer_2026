@@ -15,6 +15,15 @@ int program_state = MENU;
 #define EN (1 << 2)
 #define BL (1 << 3)
 #define GPIO_CHANGE_MODE_BUTTON 18
+#define GPIO_SELECT_MODE_BUTTON 17
+#define GPIO_LED_LEFT_HAND 1
+#define GPIO_BUTTON_LEFT_HAND 2
+#define GPIO_LED_RIGHT_HAND 42
+#define GPIO_BUTTON_RIGHT_HAND 41
+#define GPIO_LED_LEFT_FOOT 40
+#define GPIO_BUTTON_LEFT_FOOT 39
+#define GPIO_LED_RIGHT_FOOT 38
+#define GPIO_BUTTON_RIGHT_FOOT 37
 
 static void pcf_write(uint8_t v) {
     uint8_t b = v | BL;
@@ -54,23 +63,43 @@ void init_lcd() {
     send_byte(0x06, false);
 }
 
-//Use loop to send all Bytes to lcd and send empty space to clean rest on the line
+//Use loop to send text to lcd line and clear remaining characters with spaces
 void lcd_write_line(char *text) {
     int missing_length = (strlen(text) < 16) ? 16-strlen(text) : 0;
     for (const char *s = text; *s; s++) send_byte((uint8_t)*s, true);
     for (size_t i=0; i<missing_length; i++) send_byte(' ', true);
 }
 
-//Set pull ups to all used button pins
-void set_pull_ups() {
+//Init all used gpios
+void init_gpios() {
     static const int button_pins[] = {
-        GPIO_CHANGE_MODE_BUTTON
+        GPIO_CHANGE_MODE_BUTTON,
+        GPIO_SELECT_MODE_BUTTON,
+        GPIO_BUTTON_LEFT_HAND,
+        GPIO_BUTTON_RIGHT_HAND,
+        GPIO_BUTTON_LEFT_FOOT,
+        GPIO_BUTTON_RIGHT_FOOT
+    };
+
+    static const int output_pins[] = {
+        GPIO_LED_LEFT_HAND,
+        GPIO_LED_RIGHT_HAND,
+        GPIO_LED_LEFT_FOOT,
+        GPIO_LED_RIGHT_FOOT
     };
 
     size_t button_count = sizeof(button_pins) / sizeof(button_pins[0]);
+    size_t output_pins_count = sizeof(output_pins) / sizeof(output_pins[0]);
+
     for (size_t i = 0; i < button_count; i++) {
         gpio_set_direction((gpio_num_t)button_pins[i], GPIO_MODE_INPUT);
         gpio_set_pull_mode((gpio_num_t)button_pins[i], GPIO_PULLUP_ONLY);
+    }
+    
+    for (size_t i = 0; i < output_pins_count; i++) {
+        gpio_set_direction((gpio_num_t)output_pins[i], GPIO_MODE_OUTPUT);
+        gpio_set_pull_mode((gpio_num_t)output_pins[i], GPIO_PULLUP_DISABLE);
+        gpio_set_level((gpio_num_t)output_pins[i], 0);
     }
 }
 
@@ -120,11 +149,15 @@ void menu_mode() {
         send_byte(0x80 | 0x40, false); //Set cursor to next line
         lcd_write_line(mode[mode_id]);
 
-        int button_id = wait_for_input((int[]){GPIO_CHANGE_MODE_BUTTON}, 1);
+        int button_id = wait_for_input((int[]){GPIO_CHANGE_MODE_BUTTON,GPIO_SELECT_MODE_BUTTON}, 2);
         switch (button_id){
             case GPIO_CHANGE_MODE_BUTTON:
                 mode_id = (mode_id+1)%3;
                 break;
+            case GPIO_SELECT_MODE_BUTTON:
+                wait_for_button_release(button_id);
+                program_state = mode_id+1;
+                return;
         }
         wait_for_button_release(button_id);
     }
@@ -181,6 +214,6 @@ void app_main() {
     ESP_ERROR_CHECK(i2c_master_bus_add_device(i2c_bus, &dev_cfg, &lcd));
     
     init_lcd();
-    set_pull_ups();
+    init_gpios();
     main_program();
 }
