@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdint.h>
+#include <string.h>
 #include "driver/i2c_master.h"
 #include "driver/gpio.h"
 #include "esp_rom_sys.h"
@@ -53,11 +54,14 @@ void init_lcd() {
     send_byte(0x06, false);
 }
 
-//Use loop to send all Bytes to lcd
-void lcd_write(char *text) {
+//Use loop to send all Bytes to lcd and send empty space to clean rest on the line
+void lcd_write_line(char *text) {
+    int missing_length = (strlen(text) < 16) ? 16-strlen(text) : 0;
     for (const char *s = text; *s; s++) send_byte((uint8_t)*s, true);
+    for (size_t i=0; i<missing_length; i++) send_byte(' ', true);
 }
 
+//Set pull ups to all used button pins
 void set_pull_ups() {
     static const int button_pins[] = {
         GPIO_CHANGE_MODE_BUTTON
@@ -70,7 +74,7 @@ void set_pull_ups() {
     }
 }
 
-//Wait for one of the inputs passed in array and return input with detected as high
+//Wait for one of the inputs passed in array and return input which is detected
 int wait_for_input(int inputs[], size_t count) {
     if (inputs == NULL || count == 0) {
         return 0;
@@ -90,7 +94,7 @@ int wait_for_input(int inputs[], size_t count) {
     }
 }
 
-//function that allow to stop program when button is till pushed to not allow multiple changes
+//Waits until the button is released to avoid repeated triggers
 void wait_for_button_release(int button_id) {
     gpio_num_t button = (gpio_num_t)button_id;
     while(1) {
@@ -104,16 +108,17 @@ void wait_for_button_release(int button_id) {
     }
 }
 
+//Main menu which allows to choose test mode
 void menu_mode() {
     char *mode[] = {"Wizualny", "Akustyczny", "Mieszany"};
     int mode_id = 0;
 
     send_byte(0x80 | 0x00, false); //Set cursor position to 00
-    lcd_write("Wybierz tryb:");
+    lcd_write_line("Wybierz tryb:");
 
     while(1) {
         send_byte(0x80 | 0x40, false); //Set cursor to next line
-        lcd_write(mode[mode_id]);
+        lcd_write_line(mode[mode_id]);
 
         int button_id = wait_for_input((int[]){GPIO_CHANGE_MODE_BUTTON}, 1);
         switch (button_id){
