@@ -1,33 +1,19 @@
 #include <stdio.h>
 #include <stdint.h>
 #include "driver/i2c_master.h"
+#include "driver/gpio.h"
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
 static i2c_master_dev_handle_t lcd;
+enum PROGRAM_STATES {MENU, LEDS, SOUND, MIXED};
+int program_state = MENU;
 
 #define RS (1 << 0)
 #define EN (1 << 2)
 #define BL (1 << 3)
-
-enum PROGRAM_STATES {MENU, LEDS, SOUND, MIXED};
-int program_state = MENU;
-
-void main_program() {
-    while(1){
-        switch (program_state){
-            case MENU:
-                break;
-            case LEDS:
-                break;
-            case SOUND:
-                break;
-            case MIXED:
-                break;
-        }
-    }
-}
+#define GPIO_CHANGE_MODE_BUTTON 18
 
 static void pcf_write(uint8_t v) {
     uint8_t b = v | BL;
@@ -72,6 +58,104 @@ void lcd_write(char *text) {
     for (const char *s = text; *s; s++) send_byte((uint8_t)*s, true);
 }
 
+void set_pull_ups() {
+    static const int button_pins[] = {
+        GPIO_CHANGE_MODE_BUTTON
+    };
+
+    size_t button_count = sizeof(button_pins) / sizeof(button_pins[0]);
+    for (size_t i = 0; i < button_count; i++) {
+        gpio_set_direction((gpio_num_t)button_pins[i], GPIO_MODE_INPUT);
+        gpio_set_pull_mode((gpio_num_t)button_pins[i], GPIO_PULLUP_ONLY);
+    }
+}
+
+//Wait for one of the inputs passed in array and return input with detected as high
+int wait_for_input(int inputs[], size_t count) {
+    if (inputs == NULL || count == 0) {
+        return 0;
+    }
+
+    while(1){
+        for(size_t i=0; i<count; i++) {
+            int input = (gpio_num_t)inputs[i];
+            if(gpio_get_level(input) == 0) {
+                vTaskDelay(pdMS_TO_TICKS(25));
+                if(gpio_get_level(input) == 0) {
+                    return input;
+                }
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+}
+
+//function that allow to stop program when button is till pushed to not allow multiple changes
+void wait_for_button_release(int button_id) {
+    gpio_num_t button = (gpio_num_t)button_id;
+    while(1) {
+        if(gpio_get_level(button) == 1) {
+            vTaskDelay(pdMS_TO_TICKS(25));
+            if(gpio_get_level(button) == 1) {
+                return;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(15));
+    }
+}
+
+void menu_mode() {
+    char *mode[] = {"Wizualny", "Akustyczny", "Mieszany"};
+    int mode_id = 0;
+
+    send_byte(0x80 | 0x00, false); //Set cursor position to 00
+    lcd_write("Wybierz tryb:");
+
+    while(1) {
+        send_byte(0x80 | 0x40, false); //Set cursor to next line
+        lcd_write(mode[mode_id]);
+
+        int button_id = wait_for_input((int[]){GPIO_CHANGE_MODE_BUTTON}, 1);
+        switch (button_id){
+            case GPIO_CHANGE_MODE_BUTTON:
+                mode_id = (mode_id+1)%3;
+                break;
+        }
+        wait_for_button_release(button_id);
+    }
+}
+
+void leds_mode() {
+
+}
+
+void sound_mode() {
+
+}
+
+void mixed_mode() {
+
+}
+
+void main_program() {
+    while(1){
+        switch (program_state){
+            case MENU:
+                menu_mode();
+                break;
+            case LEDS:
+                leds_mode();
+                break;
+            case SOUND:
+                sound_mode();
+                break;
+            case MIXED:
+                mixed_mode();
+                break;
+        }
+    }
+}
+
 void app_main() {
     i2c_master_bus_handle_t i2c_bus = NULL;
     i2c_master_bus_config_t bus_config = {
@@ -92,7 +176,6 @@ void app_main() {
     ESP_ERROR_CHECK(i2c_master_bus_add_device(i2c_bus, &dev_cfg, &lcd));
     
     init_lcd();
-
-    send_byte(0x80 | 0x00, false); //Set cursor position to 00
-    lcd_write("Dziala!");
+    set_pull_ups();
+    main_program();
 }
