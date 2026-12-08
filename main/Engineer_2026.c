@@ -38,6 +38,7 @@ static portMUX_TYPE btn_spinlock = portMUX_INITIALIZER_UNLOCKED;
 #define GPIO_BUTTON_LEFT_FOOT 37
 #define GPIO_BUTTON_RIGHT_FOOT 36
 #define GPIO_BUTTON_RIGHT_HAND 35
+#define GPIO_BUZZER 7
 
 #define GPIO_ENABLE_LEFT_HAND 13
 #define GPIO_ENABLE_LEFT_FOOT 12
@@ -161,7 +162,8 @@ void init_gpios() {
         GPIO_LED_LEFT_HAND,
         GPIO_LED_RIGHT_HAND,
         GPIO_LED_LEFT_FOOT,
-        GPIO_LED_RIGHT_FOOT
+        GPIO_LED_RIGHT_FOOT,
+        GPIO_BUZZER
     };
 
     size_t button_count = sizeof(button_pins) / sizeof(button_pins[0]);
@@ -427,6 +429,76 @@ void leds_mode() {
 }
 
 void sound_mode() {
+    uint64_t total_time = 0;
+    uint64_t counter = 0;
+
+    for(int i=0;i<test_count;i++) {
+        send_byte(0x80 | 0x00, false); //Set cursor position to first line
+        lcd_write_line("................");
+
+        send_byte(0x80 | 0x40, false); //Set cursor position to second line
+        lcd_write_line("");
+        
+        ulTaskNotifyTake(pdTRUE, 0);
+        uint32_t random = get_random_uint32(2000, 6000);
+
+        buttons_interraupts_enable();
+        vTaskDelay(pdMS_TO_TICKS(random));
+        
+        if(button_clicked != GPIO_NUM_NC) {
+            print_falstart();
+            continue;
+        }
+        
+        uint64_t sound_time = esp_timer_get_time();
+        gpio_set_level(GPIO_BUZZER, 1);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        gpio_set_level(GPIO_BUZZER, 0);
+
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);//Wait for interrupt signal
+        buttons_interrupts_disable();
+
+        if(time_button_clicked<=sound_time) {
+            print_falstart();
+            continue;
+        }
+        uint64_t final_time = time_button_clicked-sound_time;
+
+        //Cancel if reactiontime is faster than medically possible
+        if (final_time < 100000) {
+            print_falstart();
+            continue;
+        }
+
+        send_byte(0x80 | 0x00, false); //Set cursor position to first line
+        lcd_write_line("Czas reakcji:");
+
+        char final_time_char[17];
+        time_to_sting(final_time,final_time_char, sizeof(final_time_char));
+        send_byte(0x80 | 0x40, false); //Set cursor position to second line
+        lcd_write_line(final_time_char);
+        total_time += final_time;
+        counter++;
+
+        vTaskDelay(pdMS_TO_TICKS(2000));
+    }
+
+    send_byte(0x80 | 0x00, false); //Set cursor position to first line
+
+    if(counter>0) {
+        lcd_write_line("Sredni czas:");
+        total_time = total_time/counter;
+        char final_time_char[17];
+        time_to_sting(total_time,final_time_char, sizeof(final_time_char));
+        send_byte(0x80 | 0x40, false); //Set cursor position to second line
+        lcd_write_line(final_time_char);
+    } else {
+        lcd_write_line("Poprawne");
+        send_byte(0x80 | 0x40, false); //Set cursor position to second line
+        lcd_write_line("Wykonania: 0");
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(4000));
     program_state = MENU;
 }
 
