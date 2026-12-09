@@ -503,6 +503,104 @@ void sound_mode() {
 }
 
 void mixed_mode() {
+    uint64_t total_time = 0;
+    uint64_t counter = 0;
+
+    for(int i=0;i<test_count;i++) {
+        send_byte(0x80 | 0x00, false); //Set cursor position to first line
+        lcd_write_line("................");
+
+        send_byte(0x80 | 0x40, false); //Set cursor position to second line
+        lcd_write_line("");
+
+        //get test mode
+        uint32_t mode = get_random_uint32(0,1);
+        
+        ulTaskNotifyTake(pdTRUE, 0);
+        uint32_t random = get_random_uint32(2000, 6000);
+        gpio_num_t button_id = get_random_button_id();
+
+        if(button_id == GPIO_NUM_NC) {
+            program_state = MENU;
+            return;
+        }
+
+        buttons_interraupts_enable();
+        vTaskDelay(pdMS_TO_TICKS(random));
+        
+
+        if(button_clicked != GPIO_NUM_NC) {
+            print_falstart();
+            continue;
+        }
+
+        turn_off_leds();
+        uint64_t test_time = esp_timer_get_time();
+        if(mode==0) {
+            gpio_set_level(button_id+4, 1);
+        } else {
+            gpio_set_level(GPIO_BUZZER, 1);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            gpio_set_level(GPIO_BUZZER, 0);
+        }
+
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);//Wait for interrupt signal
+        buttons_interrupts_disable();
+        turn_off_leds();
+
+        if(time_button_clicked<=test_time) {
+            print_falstart();
+            continue;
+        }
+        uint64_t final_time = time_button_clicked-test_time;
+
+
+        if(mode==0 && button_id != button_clicked) {
+            send_byte(0x80 | 0x00, false); //Set cursor position to first line
+            lcd_write_line("Nieprawidlowy");
+
+            send_byte(0x80 | 0x40, false); //Set cursor position to second line
+            lcd_write_line("Przycisk");
+            
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
+        }
+
+        //Cancel if reactiontime is faster than medically possible
+        if (final_time < 100000) {
+            print_falstart();
+            continue;
+        }
+
+        send_byte(0x80 | 0x00, false); //Set cursor position to first line
+        lcd_write_line("Czas reakcji:");
+
+        char final_time_char[17];
+        time_to_sting(final_time,final_time_char, sizeof(final_time_char));
+        send_byte(0x80 | 0x40, false); //Set cursor position to second line
+        lcd_write_line(final_time_char);
+        total_time += final_time;
+        counter++;
+
+        vTaskDelay(pdMS_TO_TICKS(2000));
+    }
+
+    send_byte(0x80 | 0x00, false); //Set cursor position to first line
+
+    if(counter>0) {
+        lcd_write_line("Sredni czas:");
+        total_time = total_time/counter;
+        char final_time_char[17];
+        time_to_sting(total_time,final_time_char, sizeof(final_time_char));
+        send_byte(0x80 | 0x40, false); //Set cursor position to second line
+        lcd_write_line(final_time_char);
+    } else {
+        lcd_write_line("Poprawne");
+        send_byte(0x80 | 0x40, false); //Set cursor position to second line
+        lcd_write_line("Wykonania: 0");
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(4000));
     program_state = MENU;
 }
 
